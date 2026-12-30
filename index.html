@@ -1,0 +1,117 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Rack • Resale desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f7f2;color:#193930;font:15px system-ui}header,section,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#11372e;color:white;padding:18px max(5%,calc(50% - 560px))}header b{font:bold 32px Georgia;letter-spacing:-2px}header span{font-size:12px;color:#c5d8cd}main{max-width:1120px;width:90%;margin:35px auto}h1,h2{font:normal 36px Georgia;margin:10px 0 20px}h2{font-size:28px}small,label{font-size:13px;color:#536860}button,a{cursor:pointer;font:600 14px system-ui;border-radius:9px;padding:11px 15px;background:#e7eee8;color:#163c30;border:0;text-decoration:none}button:hover,a:hover{filter:brightness(.94)}.primary{background:#c6f587;color:#19392e}.dark{background:#154b3c;color:white}.warn{background:#ffe3cd;color:#873a10}.grow{flex:1}input,textarea,select{display:block;margin:5px 0 10px;width:100%;padding:11px;border:1px solid #cfd8ce;border-radius:8px;background:#fff;font:inherit;color:inherit}textarea{min-height:105px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:18px;margin:18px 0}.box,article,dialog{padding:20px;border-radius:16px;background:white;border:1px solid #dce2d8;color:inherit}article{cursor:pointer;padding:12px;overflow:hidden;overflow-wrap:anywhere}article img{width:100%;height:222px;object-fit:contain;background:#f1f2ed;border-radius:10px}article .row{margin:12px 0}dialog{width:min(720px,96%);max-height:92vh}dialog::backdrop{background:#10291fb0}.row{gap:8px;margin:8px 0}.row label{flex:1;min-width:115px}.site{padding:12px 0;border-top:1px solid #ddd}.site strong{min-width:100px}.site button,.site a{font-size:12px;padding:9px}#images{display:flex;gap:8px;overflow:auto}#images img{width:31%;height:165px;object-fit:contain;background:#f5f6f0}#notice{white-space:pre-wrap;overflow-wrap:anywhere}#notice:not(:empty){padding:14px;margin:12px 0;border-radius:10px}.empty{text-align:center;padding:52px 15px}.empty p{max-width:455px;line-height:1.6;margin:15px auto 24px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:25px}.metrics b{display:block;font:28px Georgia;margin-top:8px}.close{float:right}summary{cursor:pointer;padding:12px 0}button:disabled{opacity:.55} @media(max-width:640px){.metrics{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr 1fr;gap:8px}article img{height:140px}header span{display:none}.box,dialog{padding:14px}main{margin-top:20px}}
+</style>
+<header><b>Rack.</b><span>RESALE DESK</span><div class=grow></div><button onclick="migrate()">Import CSV</button><button class=primary onclick="el('new').showModal()">＋ Add item</button></header>
+<main><h1>Inventory</h1><div id=metrics class=metrics></div><div id=notice class=warn></div>
+<section><input style="flex:1;min-width:140px" id=q placeholder="Search title, brand or SKU" oninput="render()"><select style="width:148px" id=filter onchange="render()"><option>All items</option><option>Drafts</option><option>Listed</option><option>Sold</option><option>Needs review</option></select></section>
+<div id=cards></div><small id=foot></small></main>
+<dialog id=new><button class=close onclick="this.parentNode.close()">×</button><h2>Add an item</h2>
+<form id=upload><label>Price in USD<input required type=number min=.01 step=.01 name=price></label><label>Short title (optional)<input name=title></label>
+<label>Front<input type=file name=front accept="image/*" required></label><label>Back<input type=file name=back accept="image/*" required></label><label>Tag<input type=file name=tag accept="image/*" required></label><button class=dark>Prepare listing</button></form></dialog>
+<dialog id=detail></dialog>
+<script>
+const el=id=>document.getElementById(id), key='KEYHERE'||location.hash.slice(1), escapeText=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+let state,current,urls=[],thumbs={},items=[],busy=false
+const markets={facebook:['Facebook','https://www.facebook.com/marketplace/create/item'],ebay:['eBay','https://www.ebay.com/sl/sell'],depop:['Depop','https://www.depop.com/products/create/'],poshmark:['Poshmark','https://poshmark.com/create-listing'],vinted:['Vinted','https://www.vinted.com/items/new']}
+async function request(path,data,binary=false){
+ const res=await fetch(path,{method:data?'POST':'GET',headers:{'X-Key':key},body:data?JSON.stringify(data):undefined})
+ if(!res.ok)throw Error(await res.json())
+ return binary?URL.createObjectURL(await res.blob()):res.json()
+}
+async function refresh(){
+ state=await request('/state')
+ items=Object.keys(state.info).reverse().map(s=>{
+ const rows=state.rows.filter(r=>r.sku===s),m=state.info[s],sale=rows[0].sale,price=rows[0].cents/100,live=rows.filter(r=>r.state=='LIVE').length,review=rows.some(r=>['REMOVE','CHECK','CHECK_SOLD'].includes(r.state))
+ return {s,m,rows,sale,price,live,review,status:sale?'Sold':live?'Listed':'Drafts'}
+ })
+ render()
+ if(el('job')){
+ let job=el('job'),done=job.textContent==='Running'&&state.jobs[current]==='Review results'
+ job.textContent=state.jobs[current]||''
+ if(done&&el('detail').open){
+ for(let e of el('detail').querySelectorAll('input,textarea'))if(!e.value)e.value=state.info[current][e.id]||''
+ if(state.info[current].studio)job.textContent='White background ready. Close and reopen item to review.'
+ }
+}
+}
+function render(){
+ let todo=items.filter(i=>i.sale&&i.review).length
+ el('metrics').innerHTML=[['Available',items.filter(i=>!i.sale).length],['Asking value','$'+items.reduce((a,i)=>a+(i.sale?0:i.price),0).toFixed(2)],['Sold',items.filter(i=>i.sale).length],['Check after sale',todo]].map(([t,v])=>'<div class=box><small>'+t+'</small><b>'+v+'</b></div>').join('')
+ el('notice').textContent=[...(todo?[todo+' sold item(s) need removal or verification. Filter by Needs review.']:[]),...state.issues].join('\n')
+ let list=items.filter(i=>(el('filter').value=='All items'||el('filter').value==i.status||el('filter').value=='Needs review'&&i.review)&&[i.s,i.m.title,i.m.brand].join(' ').toLowerCase().includes(el('q').value.toLowerCase()))
+ el('cards').className=list.length?'grid':''
+ el('cards').innerHTML=list.map(({s,m,price,live,sale,review})=>'<article tabindex=0 onclick="openItem(this.id)" onkeydown="if(event.key===\'Enter\')openItem(this.id)" id="'+s+'"><img alt="Front"><div class=row><strong class=grow>'+escapeText(m.title||'Untitled item')+'</strong><b>$'+price.toFixed(2)+'</b></div><small class="'+(review?'warn':'')+'">'+(sale?'Sold':live+' of 5 live')+(review?' • Check listings':'')+'</small></article>').join('')||'<div class="empty box"><h2>'+(items.length?'No matching items':'Start with three photos')+'</h2><p>Choose the front, back and tag, or drop them in a folder like <b>inbox/$45 blue polo</b> on your computer.</p><button class=dark onclick="el(\'new\').showModal()">Add item</button></div>'
+ for(let {s,m} of list){
+ const id=s+m.studio,img=el(s).querySelector('img')
+ if(thumbs[id])img.src=thumbs[id]
+ else request('/photo/'+s+'/0',null,true).then(u=>{img.src=thumbs[id]=u})
+ }
+ el('foot').textContent='Folder scan every 6 seconds • eBay: '+state.sync
+}
+function field(k,label,area=false){
+ let v=escapeText(state.info[current][k])
+ return '<label>'+label+(area?'<textarea id="'+k+'">'+v+'</textarea>':'<input id="'+k+'" value="'+v+'">')+'</label>'
+}
+function openItem(s){
+ current=s
+ const {rows,m,price,sale}=items.find(i=>i.s===s)
+ urls.forEach(URL.revokeObjectURL);urls=[]
+ el('detail').innerHTML=`<button class=close onclick="el('detail').close()">×</button><small>${s}</small><h2>$${price.toFixed(2)} ${sale?' · Sold':''}</h2><div id=images></div>
+ <div class=row><button onclick="act('draft')">AI draft</button><button onclick="act('${m.studio?'original':'studio'}')">${m.studio?'Restore originals':'White background'}</button><button onclick="downloadPack()">Listing ZIP</button></div>
+ <small id=job>${escapeText(state.jobs[s])}</small>
+ ${field('title','Title')}${field('description','Description',true)}
+ <div class=row>${field('brand','Brand')}${field('size','Size')}${field('color','Color')}</div>
+ <div class=row>${field('category','Category')}${field('condition','Condition')}${field('weight','Weight • verify')}</div>
+ <details><summary>eBay API fields</summary>Use eBay condition codes such as USED_EXCELLENT, a US leaf category ID and all required aspects. Example {"Brand":["Nike"],"Size":["XL"]}. Verify shipping policies in your account.
+ ${field('catid','Category ID')}${field('aspects','Aspects JSON',true)}${field('urls','Optional hosted HTTPS photo URLs separated by spaces')}</details>
+ <div class=row><button class=dark onclick="act('save')">Save locally</button><button onclick="copyText('title')">Copy title</button><button onclick="copyText('description')">Copy description</button></div>
+ <p><small>Save edits before leaving. Verify seller inventory before posting. Local edits do not update live listings.</small></p>
+ ${rows.map(r=>siteRow(r,sale)).join('')}`
+ el('detail').showModal()
+ for(let i=0;i<m.count;i++){
+ let img=document.createElement('img');el('images').append(img)
+ request('/photo/'+s+'/'+i,null,true).then(u=>{urls.push(u);img.src=u})
+ }
+}
+function siteRow(r,sale){
+ const [name,link]=markets[r.site],st=r.state
+ const b=(label,a)=>'<button onclick="act(\''+a+'\',\''+r.site+'\')">'+label+'</button>'
+ let html=r.url?'<a target=_blank rel=noopener href="'+escapeText(r.url)+'">View</a>':''
+ if(!sale){
+ if(st=='NEW')html+=b('Start listing','begin')+(state.local&&state.ebay&&r.site=='ebay'?b('Publish via API','publish'):'')
+ if(st=='CHECK')html+='<a href="'+link+'" target=_blank rel=noopener>Open seller form</a>'+b('Verified absent','absent')
+ if(st!='LIVE')html+=b('Link live URL','live')
+ html+=b('Mark sold','sold')
+ }else if(['REMOVE','CHECK_SOLD'].includes(st))html+=b('Confirm inactive','closed')
+ return '<div class="row site"><strong>'+name+'</strong><small class=grow>'+st+'</small>'+html+'</div>'
+}
+async function persist(){
+ const fields={};el('detail').querySelectorAll('input,textarea').forEach(e=>fields[e.id]=e.value)
+ await request('/action',{sku:current,action:'save',fields})
+}
+async function act(action,site){
+ if(busy)return
+ let value=''
+ if(action=='live'||action=='sold'){value=prompt(action=='live'?'Verified direct US listing URL':'Confirmed sale only. Enter order number or cash receipt reference.');if(!value)return}
+ const warnings={sold:'Mark sold and queue other copies for removal? Enabled automatic eBay withdrawal can end the matching offer.',begin:'Verified no active or pending duplicate? Reserve this listing now. If interrupted, check seller inventory before retrying.',absent:'Verified no live, draft or pending submission?',closed:'Confirmed inactive or absent on the marketplace?',publish:'Publish a real eBay listing at this price with configured policies? Verify photos, shipping and no duplicates first. Fees may apply.'}
+ if(warnings[action]&&!confirm(warnings[action]))return
+ busy=true
+ try{await persist();if(action!='save')await request('/action',{action,sku:current,site,value})}
+ catch(e){alert(e.message)}
+ finally{busy=false;await refresh();openItem(current)}
+}
+function copyText(id){let e=el(id);e.select();if(!document.execCommand('copy'))alert('Use Copy on the selected text')}
+async function downloadPack(){await persist();let a=document.createElement('a');a.href=await request('/pack/'+current+'/0',null,true);a.download=current+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+async function migrate(){if(confirm('Import crosslist-import.csv and crosslist-photos.zip from the app folder? All imported sites start on hold for verification.')){let errors=await request('/action',{action:'import'});await refresh();if(errors.length)alert(errors.join('\n'))}}
+el('upload').onsubmit=async e=>{
+ e.preventDefault();const f=new FormData(e.target),button=e.target.querySelector('button');button.disabled=true
+ try{
+ let pics=await Promise.all(['front','back','tag'].map(k=>new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f.get(k))})))
+ let s=await request('/action',{action:'upload',price:f.get('price'),title:f.get('title'),pics})
+ el('new').close();e.target.reset();await refresh();openItem(s)
+ }finally{button.disabled=false}
+}
+window.onunhandledrejection=e=>{el('notice').textContent=e.reason.message;if(document.querySelector('dialog[open]'))alert(e.reason.message)}
+refresh();setInterval(refresh,10000)
+</script></html>
